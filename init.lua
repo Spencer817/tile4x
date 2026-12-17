@@ -238,6 +238,11 @@ close_flush = function()
 end
 
 local function new_window_watch()
+    -- hammerspoon only registers the windows of the current Space when a filter
+    -- starts (and remembers visited Spaces); windows already on another tiled
+    -- Space would get no windowDestroyed event when closed. Refresh on every
+    -- Space change so each Space's windows are registered when it is shown.
+    pcall(function() hs.window.filter.forceRefreshOnSpaceChange = true end)
     -- hs.window.filter matches app names, not bundle IDs, so the filter lets
     -- visible windows of any app through (including non-standard windows) and
     -- on_target_window_event() keeps only the configured bundles.
@@ -271,6 +276,8 @@ local function new_window_watch()
         end)
         if not okDestroy then
             log("close: cannot subscribe windowDestroyed (%s)", tostring(destroyErr))
+        else
+            log("close: watching windowDestroyed")
         end
     else
         log("close: window filter unavailable (%s)", tostring(cf))
