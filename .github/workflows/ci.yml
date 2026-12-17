@@ -1,0 +1,30 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build spacectl
+        run: >
+          clang -fobjc-arc -O2 -Wall
+          -framework Foundation -framework AppKit -framework CoreGraphics
+          -o spacectl spacectl.m
+
+      - name: Build countdown
+        run: clang -fobjc-arc -O2 -Wall -Werror -framework AppKit -o countdown countdown.m
+
+      - name: Check Lua syntax
+        run: |
+          brew install lua
+          luac -p init.lua config.example.lua lib/*.lua
+
+      - name: Check shell scripts
+        run: |
+          bash -n install.sh
+          bash -n uninstall.sh

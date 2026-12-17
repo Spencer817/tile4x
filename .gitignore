@@ -1,0 +1,13 @@
+# Local settings; see config.example.lua.
+config.lua
+
+# Written at runtime, kept outside the checkout under ~/Library.
+state.json
+tile4x.log
+
+# Built from spacectl.m by install.sh:
+#   clang -fobjc-arc -O2 -framework Foundation -framework AppKit -framework CoreGraphics -o spacectl spacectl.m
+spacectl
+/countdown
+
+.DS_Store
