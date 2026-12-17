@@ -88,6 +88,48 @@ function M.new(core, store)
         return out, handles
     end
 
+    -- Every tiled-app window on any Space, with the Space it currently sits on.
+    -- Used when a new window is opened during a tiled session: the window may
+    -- have been created on the home Space or on a tiled one, and either way its
+    -- current Space and frame are what the recovery record is built from.
+    local function collect_all_target_windows()
+        local list = assert(spacectl("windows"))
+        local handles = target_handles()
+        local out = {}
+        for _, sw in ipairs(list) do
+            local w = handles[sw.id]
+            local usable = false
+            if w then
+                local okState, state = pcall(function()
+                    return w:isStandard() and not w:isMinimized() and not w:isFullScreen()
+                end)
+                usable = okState and state and true or false
+            end
+            if usable and type(sw.spaces) == "table" and #sw.spaces == 1 and not sw.fullscreen then
+                local okFrame, f = pcall(function() return w:frame() end)
+                if okFrame and type(f) == "table" then
+                    local okTitle, title = pcall(function() return w:title() end)
+                    local bundle
+                    local okApp, app = pcall(function() return w:application() end)
+                    if okApp and app then
+                        local okBundle, b = pcall(function() return app:bundleID() end)
+                        if okBundle then bundle = b end
+                    end
+                    out[#out + 1] = {
+                        id = sw.id,
+                        space = sw.spaces[1],
+                        frame = { x = f.x, y = f.y, w = f.w, h = f.h },
+                        title = (okTitle and title) or nil,
+                        key = window_key(okTitle and title or nil),
+                        app = bundle,
+                    }
+                end
+            end
+        end
+        table.sort(out, position_less)
+        return out, handles
+    end
+
     -- Front-to-back order of the window list, i.e. most recently used first.
     local function recency_ranks()
         local ranks = {}
@@ -227,6 +269,7 @@ function M.new(core, store)
         position_less = position_less,
         window_key = window_key,
         collect_target_windows = collect_target_windows,
+        collect_all_target_windows = collect_all_target_windows,
         recency_ranks = recency_ranks,
         place_by_memory = place_by_memory,
         plan_groups = plan_groups,

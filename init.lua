@@ -7,6 +7,18 @@
 -- their own, and a remainder of two or three gets a Space of its own. A lone
 -- remainder window is the least recently used one and stays on the home Space.
 --
+-- While a finished tiling is active, opening a new window of a configured app
+-- adopts it automatically after a short debounce: it joins the first tiled
+-- Space that still has room (3 -> 4 puts it below the full-height left window,
+-- bottom-left), or (when all Spaces are full) promotes the kept window and
+-- itself into a new Space, or becomes the new kept window on the home Space.
+-- Closing a tiled window reflows only its Space (4 -> 3 stretches the left
+-- window full-height again); closing the last window of a Space deletes that
+-- Space. Multiple new windows are processed in order, and the final view
+-- switches to the Space the last new window ended up on. The state recorded for
+-- the session is extended before anything moves, so the next long-press still
+-- restores every window's original Space, frame and font.
+--
 -- Why AX (Mission Control) instead of private Space APIs: on macOS 27 the
 -- private SLSBridgedSpaceCreateOperation produces a Space with no wallpaper /
 -- window-wall, so WindowServer composites other Spaces' windows "through" it
@@ -64,6 +76,8 @@ local hotkey = require("tile4x.lib.hotkey").new(ctx)
 local state = core.state
 local log = core.log
 local run = core.run
+local APP_BUNDLES = core.APP_BUNDLES
+local read_state = store.read_state
 local shell_quote = core.shell_quote
 local SPACECTL = core.SPACECTL
 local HOLD_SECONDS = core.HOLD_SECONDS
@@ -80,7 +94,189 @@ local fullscreen_watch = fonts.fullscreen_watch
 local release_in_flight_drag = zoom.release_in_flight_drag
 local enter = session.enter
 local leave = session.leave
+local adopt_new_windows = session.adopt_new_windows
+local close_windows = session.close_windows
 local cleanup_on_start = session.cleanup_on_start
+
+-- ---- automatic adoption and close reflow ----------------------------------
+--
+-- Once a tiling has finished, newly opened windows of the configured apps are
+-- collected for a second and handed to session.adopt_new_windows(). Events that
+-- arrive while an operation is running are held until it finishes. Closed
+-- tracked windows are collected briefly and handed to session.close_windows() so
+-- their Space reflows (and an emptied Space is removed).
+
+local ADOPT_DEBOUNCE = 1.0
+local CLOSE_DEBOUNCE = 0.4
+
+local function window_bundle(w)
+    local ok, app = pcall(function() return w:application() end)
+    if not ok or not app then return nil end
+    local okBundle, bundle = pcall(function() return app:bundleID() end)
+    if okBundle then return bundle end
+    return nil
+end
+
+local function is_target_bundle(bundle)
+    if not bundle then return false end
+    for _, b in ipairs(APP_BUNDLES) do
+        if b == bundle then return true end
+    end
+    return false
+end
+
+local function window_known(saved, id)
+    for _, e in ipairs(saved.windows or {}) do
+        if e.id == id then return true end
+    end
+    local kept = saved.kept
+    return type(kept) == "table" and kept.id == id
+end
+
+local adopt_flush
+local function schedule_adopt_flush(delay)
+    local st = state()
+    if st.adopt_timer then st.adopt_timer:stop() end
+    st.adopt_timer = hs.timer.doAfter(delay or ADOPT_DEBOUNCE, function()
+        local s = state()
+        s.adopt_timer = nil
+        adopt_flush()
+    end)
+end
+
+local function on_target_window_event(w)
+    local st = state()
+    if st.job or not w then return end
+    local ok, id = pcall(function() return w:id() end)
+    if not ok or not id then return end
+    if not is_target_bundle(window_bundle(w)) then return end
+    local saved = read_state()
+    if not saved or saved.pending or window_known(saved, id) then return end
+    st.adopt_candidates = st.adopt_candidates or {}
+    st.adopt_candidates[id] = true
+    schedule_adopt_flush()
+end
+
+adopt_flush = function()
+    local st = state()
+    local pending = st.adopt_candidates
+    if not pending or next(pending) == nil then
+        st.adopt_candidates = nil
+        return
+    end
+    if st.job then
+        schedule_adopt_flush(0.3)
+        return
+    end
+    local saved = read_state()
+    if not saved or saved.pending then
+        st.adopt_candidates = nil
+        return
+    end
+    local ids = {}
+    for id in pairs(pending) do
+        if not window_known(saved, id) then ids[#ids + 1] = id end
+    end
+    st.adopt_candidates = nil
+    if #ids == 0 then return end
+    table.sort(ids)
+    log("adopt: %d new window(s) detected", #ids)
+    run(function() adopt_new_windows(ids) end)
+end
+
+local close_flush
+local function schedule_close_flush(delay)
+    local st = state()
+    if st.close_timer then st.close_timer:stop() end
+    st.close_timer = hs.timer.doAfter(delay or CLOSE_DEBOUNCE, function()
+        local s = state()
+        s.close_timer = nil
+        close_flush()
+    end)
+end
+
+local function on_target_window_destroyed(w)
+    if not w then return end
+    local ok, id = pcall(function() return w:id() end)
+    if not ok or not id then return end
+    local st = state()
+    st.close_candidates = st.close_candidates or {}
+    st.close_seen = st.close_seen or {}
+    if st.close_seen[id] then return end
+    st.close_seen[id] = true
+    st.close_candidates[#st.close_candidates + 1] = id
+    schedule_close_flush()
+end
+
+close_flush = function()
+    local st = state()
+    local pending = st.close_candidates
+    if not pending or #pending == 0 then
+        st.close_candidates = nil
+        st.close_seen = nil
+        return
+    end
+    if st.job then
+        schedule_close_flush(0.3)
+        return
+    end
+    local saved = read_state()
+    if not saved or saved.pending then
+        st.close_candidates = nil
+        st.close_seen = nil
+        return
+    end
+    local ids = {}
+    for _, id in ipairs(pending) do
+        if window_known(saved, id) then ids[#ids + 1] = id end
+    end
+    st.close_candidates = nil
+    st.close_seen = nil
+    if #ids == 0 then return end
+    log("close: %d tracked window(s) destroyed", #ids)
+    run(function() close_windows(ids) end)
+end
+
+local function new_window_watch()
+    -- hs.window.filter matches app names, not bundle IDs, so the filter lets
+    -- visible windows of any app through (including non-standard windows) and
+    -- on_target_window_event() keeps only the configured bundles.
+    local ok, filter = pcall(hs.window.filter.new, true)
+    if not ok or not filter then
+        log("adopt: window filter unavailable (%s)", tostring(filter))
+        return nil
+    end
+    pcall(function()
+        filter:setOverrideFilter({ visible = true, allowRoles = "*" })
+    end)
+    -- Hammerspoon's filter event for a window that becomes visible (including
+    -- one just created) is windowVisible; there is no windowShown event.
+    for _, event in ipairs({ "windowCreated", "windowVisible" }) do
+        local okSub, err = pcall(function()
+            filter:subscribe(event, on_target_window_event)
+        end)
+        if not okSub then
+            log("adopt: cannot subscribe %s (%s)", tostring(event), tostring(err))
+        end
+    end
+    -- A filter restricted to visible windows does not emit windowDestroyed for
+    -- a window that was minimized or hidden first, so closing uses its own
+    -- unfiltered watcher and lets on_target_window_destroyed() match saved ids.
+    local close_filter = nil
+    local okCloseFilter, cf = pcall(hs.window.filter.new, true)
+    if okCloseFilter and cf then
+        close_filter = cf
+        local okDestroy, destroyErr = pcall(function()
+            close_filter:subscribe("windowDestroyed", on_target_window_destroyed)
+        end)
+        if not okDestroy then
+            log("close: cannot subscribe windowDestroyed (%s)", tostring(destroyErr))
+        end
+    else
+        log("close: window filter unavailable (%s)", tostring(cf))
+    end
+    return filter, close_filter
+end
 
 -- ---- self check -----------------------------------------------------------
 --
@@ -165,6 +361,10 @@ function M.start()
         end
     end
     st.fullscreen_filter = fullscreen_watch()
+    st.adopt_candidates = nil
+    st.close_candidates = nil
+    st.close_seen = nil
+    st.adopt_filter, st.close_filter = new_window_watch()
     -- Quitting discards the timers of a drag in flight the same way a reload
     -- does, so the button has to be let go of here too.
     hs.shutdownCallback = release_in_flight_drag
@@ -232,6 +432,25 @@ function M.stop()
         pcall(function() st.fullscreen_filter:unsubscribeAll() end)
         st.fullscreen_filter = nil
     end
+    if st.adopt_timer then
+        st.adopt_timer:stop()
+        st.adopt_timer = nil
+    end
+    if st.close_timer then
+        st.close_timer:stop()
+        st.close_timer = nil
+    end
+    for _, key in ipairs({ "adopt_filter", "close_filter" }) do
+        local filter = st[key]
+        st[key] = nil
+        if filter then
+            pcall(function() filter:unsubscribeAll() end)
+            pcall(function() if filter.delete then filter:delete() end end)
+        end
+    end
+    st.adopt_candidates = nil
+    st.close_candidates = nil
+    st.close_seen = nil
     st.focused_space = nil
     st.space_before_fullscreen = nil
     st.home_space = nil

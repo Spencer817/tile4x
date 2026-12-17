@@ -516,35 +516,53 @@ function M.new(ctx)
         -- Frame and font change in the same callback, once the focus has landed:
         -- resizing first and zooming the font later made the window lay out twice,
         -- which reads as two jumps. Waiting for the focus costs a few ms at most.
-        local function place(focused)
+        local function place(focused, after)
             if not pcall(function() w:setFrame(want, 0) end) then return end
-            if focused then
-                if set_zoom_level(w, font) then
+            local function finish(delivered)
+                if delivered and wid then
                     -- A zoom reset by hand changes the font just as much as one of
                     -- our own keystrokes, so anything done mid-step is not recorded.
                     local target = wid
-                    if target and st.font[target] == nil then
+                    if st.font[target] == nil then
                         hs.timer.doAfter(0.4, function()
+                            if st.zoom_seq ~= seq then return end
                             local ok, fw = pcall(hs.window.focusedWindow)
                             local ok2, fid = pcall(function() return fw and fw:id() end)
                             if ok and ok2 and fid == target then st.font[target] = font end
                         end)
-                    elseif target then
+                    else
                         st.font[target] = font
                     end
                 end
+                local suffix = ""
+                if not focused then
+                    suffix = ", window not focused"
+                elseif not delivered then
+                    suffix = ", font keys not delivered"
+                end
+                log("zoom: %s in %d ms (font %+d%s)", plan.restore and "out" or "in",
+                    math.floor((hs.timer.absoluteTime() - started) / 1e6), font, suffix)
+                -- One retry for a window that ignored the first request.
+                st.zoom_timer = hs.timer.doAfter(0.12, function()
+                    st.zoom_timer = nil
+                    local ok, f = pcall(function() return w:frame() end)
+                    if not ok or not f or frames_equal(f, want) then return end
+                    pcall(function() w:setFrame(want, 0) end)
+                    log("zoom: frame corrected")
+                end)
+                if after then after() end
             end
-            log("zoom: %s in %d ms (font %+d%s)", plan.restore and "out" or "in",
-                math.floor((hs.timer.absoluteTime() - started) / 1e6), font,
-                focused and "" or ", window not focused")
-            -- One retry for a window that ignored the first request.
-            st.zoom_timer = hs.timer.doAfter(0.12, function()
-                st.zoom_timer = nil
-                local ok, f = pcall(function() return w:frame() end)
-                if not ok or not f or frames_equal(f, want) then return end
-                pcall(function() w:setFrame(want, 0) end)
-                log("zoom: frame corrected")
-            end)
+            if not focused then
+                finish(false)
+                return
+            end
+            if not set_zoom_level(w, font, function(ok)
+                -- A newer zoom owns the window and its font record from here on.
+                if st.zoom_seq ~= seq then return end
+                finish(ok == true)
+            end) then
+                finish(false)
+            end
         end
 
         when_focused(w, function(focused)
@@ -570,8 +588,10 @@ function M.new(ctx)
                     return place(focused)
                 end
                 layout.list = before.w - (layout.last or layout.right)
-                place(focused)
-                keep_panel_share(w, want, seq, started, layout, before.w)
+                place(focused, function()
+                    if st.zoom_seq ~= seq then return end
+                    keep_panel_share(w, want, seq, started, layout, before.w)
+                end)
             end)
         end)
     end

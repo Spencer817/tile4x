@@ -57,6 +57,29 @@ missing it shows the reason on screen instead of failing silently later.
   plus one left behind, 6 = 4 + 2, 7 = 4 + 3, 8 = 4 + 4.
 - **Hold it again**: the windows go back to their original desktop and frames,
   and every temporary desktop is deleted.
+- **Open another window of a configured app while tiled**: it is picked up
+  automatically after a short pause and fitted into the layout. It joins the
+  first tiled desktop that still has room (2→3 or 3→4 windows): a third window
+  fills the bottom-right tile, and a fourth goes bottom-left, right below the
+  full-height left window, which shrinks to the top-left tile while the right
+  column stays in place. If
+  every tiled desktop is full and a window was left on the home desktop, the
+  new window and that left-behind window move into a new desktop together
+  (4+1 becomes 4+2). If every desktop is full and nothing is left behind, the
+  new window becomes the window left on the home desktop (moved back there if
+  it appeared on a tiled one). Several new windows opened together are handled
+  in order. The view switches to the desktop where the new window ended up, and
+  holding the hotkey still restores every window — including windows adopted
+  this way — to its original desktop, frame and font.
+- **Close a tiled window**: its desktop reflows so the remaining windows fill
+  it again. Closing one of four stretches the left column back to full height:
+  closing a right-hand window leaves the top-left window stretched over the
+  left side, while closing the top-left window moves the bottom-left window up
+  into the full-height left column and leaves the right column where it is.
+  Closing down to two side-by-side columns, or one full-screen window, works
+  the same way. Closing the last window of a desktop deletes that desktop, and
+  closing the last tiled window ends the session, putting your Dock and Stage
+  Manager settings back on the home desktop.
 - **Option+X while pointing at a window** (tiled desktops only): that window
   fills the whole tiled area and its interface zoom goes back to the app's
   default size. Press it again to put it back where it was, with the small
@@ -160,9 +183,12 @@ Reload Hammerspoon after changing it.
   each window back onto its recorded screen, or clamps it inside an available
   screen if the original display is gone or has shrunk, keeping the menu bar
   clear.
-- Some apps ignore a frame written while their window sits on a desktop that is
-  not showing, so switching to a tiled desktop re-checks that desktop's windows
-  and corrects the ones that did not take the frame.
+- A frame written while the Dock is visible is clamped to the area above it, so
+  full-height tiles are placed again once the first tiled desktop is in front
+  and its Dock is hidden, before the user ever switches to the other desktops.
+  Some apps also ignore a frame written while their window sits on a desktop
+  that is not showing, so switching to a tiled desktop re-checks that
+  desktop's windows and corrects the ones that did not take the frame.
 - Cursor keeps its Agent chat box at a fixed width in page pixels, so a bigger
   window at the same font leaves the box a smaller share of it (and a font
   change moves it again). Option+X finds the box by its input row — the one

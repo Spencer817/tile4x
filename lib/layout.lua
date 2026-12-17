@@ -320,10 +320,10 @@ function M.new(core, store, windows)
 
     -- Retry as a group, not per window. Once a window settles, leave it alone
     -- even if the user starts working while the Dock is still clamping a sibling.
-    local function settle_frames(plan, handles, restoring)
+    local function settle_frames(plan, handles, restoring, timeout)
         local pending = {}
         for _, p in ipairs(plan) do if p.want then pending[p.id] = p.want end end
-        local deadline = hs.timer.absoluteTime() + (restoring and 1.5 or 3) * 1e9
+        local deadline = hs.timer.absoluteTime() + (tonumber(timeout) or (restoring and 1.5 or 3)) * 1e9
         local tolerance = restoring and 8 or (GAP < 2 and 0 or 1)
         local delay = 60
         while next(pending) do
@@ -522,17 +522,24 @@ function M.new(core, store, windows)
     local function schedule_frame_fix(sid)
         local st = state()
         if st.fix_timer then st.fix_timer:stop() end
-        st.fix_timer = hs.timer.doAfter(0.6, function()
-            st.fix_timer = nil
-            -- One more pass for a window that needed the first nudge to accept the
-            -- frame; the switch animation must be over before a frame sticks.
-            if fix_frames_on(sid) > 0 then
-                st.fix_timer = hs.timer.doAfter(0.9, function()
-                    st.fix_timer = nil
-                    fix_frames_on(sid)
-                end)
-            end
-        end)
+        -- The switch animation must be over before a frame sticks, and a window
+        -- that needed a nudge may only accept it on a later pass. Keep checking
+        -- until every window on the Space reads back at its tile, so a frame
+        -- that landed clamped is corrected as soon as the desktop has settled.
+        local delays = { 0.35, 0.35, 0.6, 1.0 }
+        local function pass(i)
+            st.fix_timer = hs.timer.doAfter(delays[i], function()
+                st.fix_timer = nil
+                local live = state()
+                if live.job or live.armed or live.hold_timer then return end
+                local ok, current = pcall(hs.spaces.focusedSpace)
+                if not ok or current ~= sid then return end
+                if fix_frames_on(sid) > 0 and delays[i + 1] then
+                    pass(i + 1)
+                end
+            end)
+        end
+        pass(1)
     end
 
     return {
