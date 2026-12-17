@@ -9,9 +9,9 @@ helpers: `spacectl` moves windows between Spaces and `countdown` displays the ho
 
 ## Launch video
 
-[![tile4x launch video](media/tile4x-launch-poster.jpg)](media/tile4x-launch.mp4)
+https://github.com/user-attachments/assets/94daad72-1afb-44a2-8e00-9110b5cb1de1
 
-[Watch the 39-second launch video](media/tile4x-launch.mp4) (1080p, with sound).
+[Download the 39-second launch video](media/tile4x-launch.mp4?raw=1) (1080p, 30 fps, with sound).
 It is rendered from `media/scene.html`; the render, audio and data scripts live
 in [`media/`](media/).
 
