@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Build the launch video soundtrack: a UK male narration (macOS say, Daniel),
-a composed ambient-electronic music bed with reverb, and subtle UI effects."""
+"""Build the launch video soundtrack: a young male neural narration
+(Edge TTS, en-US-BrianNeural), a composed ambient-electronic music bed with
+reverb, and subtle UI effects."""
+import asyncio
 import math
 import subprocess
+import time
 import wave
 from pathlib import Path
 
+import edge_tts
 import numpy as np
 
 SR = 48000
@@ -15,10 +19,11 @@ OUT = Path(__file__).resolve().parent / "audio"
 OUT.mkdir(exist_ok=True)
 rng = np.random.default_rng(11)
 
-# ---- narration: male British voice, concise lines -------------------------
+# ---- narration: young US male neural voice, concise lines ------------------
+VOICE = "en-US-BrianNeural"
 NARR = [
-    (0.30, "Four messy Cursor windows."),
-    (2.62, "Hold Command Shift X."),
+    (0.15, "WeChat, music, YouTube, Cursor."),
+    (2.75, "Hold Command Shift X."),
     (4.90, "Clean two by two grid."),
     (6.55, "Dock and Stage Manager step aside."),
     (8.90, "Point at a window. Press Option X."),
@@ -46,14 +51,32 @@ def read_wav_mono(path):
 voice = np.zeros(N)
 print("narration:")
 for i, (start, text) in enumerate(NARR):
-    aiff = OUT / f"n{i:02d}.aiff"
+    mp3 = OUT / f"n{i:02d}.mp3"
     wav = OUT / f"n{i:02d}.wav"
-    subprocess.run(["say", "-v", "Daniel", "-r", "200", "-o", str(aiff), text], check=True)
+    if not mp3.exists() or mp3.stat().st_size < 1000:
+        for attempt in range(5):
+            try:
+                asyncio.run(edge_tts.Communicate(text, VOICE).save(str(mp3)))
+                if mp3.exists() and mp3.stat().st_size >= 1000:
+                    break
+            except Exception as exc:
+                print(f"  retry {i + 1} ({attempt + 1}/5): {type(exc).__name__}")
+            time.sleep(2 + attempt * 2)
+        else:
+            raise RuntimeError(f"edge-tts failed for line {i + 1}: {text}")
+        time.sleep(0.5)
     subprocess.run([
-        "ffmpeg", "-y", "-loglevel", "error", "-i", str(aiff),
+        "ffmpeg", "-y", "-loglevel", "error", "-i", str(mp3),
         "-ar", str(SR), "-ac", "1", "-af", "highpass=f=80", "-c:a", "pcm_s16le", str(wav),
     ], check=True)
     data = read_wav_mono(wav)
+    loud = np.flatnonzero(np.abs(data) > 0.01)
+    if len(loud):
+        data = data[loud[0]:loud[-1] + 1]
+    fade = min(int(0.008 * SR), len(data) // 4)
+    if fade > 0:
+        data[:fade] *= np.linspace(0.0, 1.0, fade)
+        data[-fade:] *= np.linspace(1.0, 0.0, fade)
     rms = math.sqrt(float(np.mean(data ** 2)) + 1e-12)
     data = data * (0.095 / rms)
     data = np.clip(data, -0.95, 0.95)

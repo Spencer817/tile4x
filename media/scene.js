@@ -38,12 +38,12 @@ const FULL = layoutFrames(1)[0];
 // Six windows. w4 and w5 came in last, so they sit in front, and the newest
 // four are w5, w4, w3 and w2.
 const H6 = [
-  { x: 210, y: 52,  w: 1100, h: 620 },
-  { x: 620, y: 104, w: 1100, h: 620 },
-  { x: 215, y: 250, w: 1100, h: 610 },
-  { x: 640, y: 300, w: 1100, h: 620 },
-  { x: 980, y: 58,  w: 900,  h: 500 },
-  { x: 240, y: 380, w: 1140, h: 580 },
+  { x: 205, y: 52,  w: 1000, h: 500 },
+  { x: 885, y: 64,  w: 1000, h: 540 },
+  { x: 205, y: 480, w: 1000, h: 480 },
+  { x: 885, y: 430, w: 1000, h: 555 },
+  { x: 930, y: 56,  w: 950,  h: 450 },
+  { x: 300, y: 200, w: 1000, h: 500 },
 ];
 
 // The four windows that start on the home desktop keep these exact frames
@@ -359,6 +359,174 @@ function windowMarkup(d) {
   </div>`;
 }
 
+// ---- other apps on the home desktop --------------------------------------
+const APP_ICONS = {
+  chat: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 5.6C4 4.2 5.1 3 6.6 3h10.8C18.9 3 20 4.2 20 5.6v7.2c0 1.4-1.1 2.6-2.6 2.6H10l-4.4 3.5c-.6.5-1.6.1-1.6-.7V5.6z"/></svg>',
+  contacts: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="8" r="3.2"/><path d="M5 20c.8-3.6 3.6-5.4 7-5.4s6.2 1.8 7 5.4"/></svg>',
+  cube: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg>',
+  folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4.5l2 2.5H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+  smile: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 14c1 1.5 2.3 2.2 3.5 2.2s2.5-.7 3.5-2.2"/><circle cx="9" cy="10" r=".8" fill="currentColor"/><circle cx="15" cy="10" r=".8" fill="currentColor"/></svg>',
+  scissor: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="6.5" cy="7" r="2.5"/><circle cx="6.5" cy="17" r="2.5"/><path d="M8.7 8.4L20 16M8.7 15.6L20 8"/></svg>',
+  mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="9" y="3.5" width="6" height="10" rx="3"/><path d="M6 11.5a6 6 0 0 0 12 0M12 17.5V21"/></svg>',
+  play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>',
+  prev: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 6h2v12H7zM18 6v12L9.5 12z"/></svg>',
+  next: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M15 6h2v12h-2zM6 6l8.5 6L6 18z"/></svg>',
+  heart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 20s-7-4.5-7-9.5A3.8 3.8 0 0 1 12 8a3.8 3.8 0 0 1 7 2.5c0 5-7 9.5-7 9.5z"/></svg>',
+  home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M4 11l8-7 8 7v8a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/></svg>',
+  shorts: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="6" y="4" width="12" height="16" rx="4"/><path d="M10.5 9.5v5l4-2.5z" fill="currentColor" stroke="none"/></svg>',
+  subs: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M8 4h8M10.5 11v5l4-2.5z" fill="currentColor" stroke="none"/></svg>',
+  user: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c1-4 4-6 7-6s6 2 7 6"/></svg>',
+  clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
+  list: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg>',
+  music: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="7" cy="17" r="2.5"/><circle cx="17" cy="15" r="2.5"/><path d="M9.5 17V6l10-2v11"/></svg>',
+};
+
+function wechatMarkup() {
+  const chats = [
+    ['项目讨论群', '10:42', '这个按钮颜色能再深一点吗？', '项', 'linear-gradient(135deg,#f39c12,#e67e22)', true],
+    ['前端小组', '09:18', '构建通过了，我先合分支', '前', '#4e8ef7', false],
+    ['设计评审', '昨天', '新版设计稿发群里了', '设', '#9b59b6', false],
+    ['文件传输助手', '昨天', 'tile4x-launch.mp4', '文', '#2ecc71', false],
+    ['周末徒步', '周二', '周六几点出发？', '周', 'linear-gradient(135deg,#16a085,#27ae60)', false],
+    ['Alex', '周一', '收到，下午看下', 'A', '#e74c3c', false],
+    ['产品更新', '周一', '[图片]', '产', '#3498db', false],
+  ].map(c => `<div class="wx-row${c[6] ? ' on' : ''}">` +
+    `<div class="wx-av" style="background:${c[4]}">${c[3]}</div>` +
+    `<div class="wx-meta"><div class="l1"><span>${c[0]}</span><span class="time">${c[1]}</span></div>` +
+    `<div class="l2">${c[2]}</div></div></div>`).join('');
+  return `
+    <div class="barline wx-title">
+      <div class="lights"><i class="r"></i><i class="y"></i><i class="g"></i></div>
+      <span class="wx-name">微信</span>
+    </div>
+    <div class="wx-body">
+      <div class="wx-rail">
+        <div class="wx-avatar">陈</div>
+        <span class="on">${APP_ICONS.chat}</span>
+        <span>${APP_ICONS.contacts}</span><span>${APP_ICONS.cube}</span><span>${APP_ICONS.folder}</span>
+        <span class="spacer"></span>${IC.gear}
+      </div>
+      <div class="wx-list">
+        <div class="wx-search">${IC.search}<span>搜索</span></div>
+        ${chats}
+      </div>
+      <div class="wx-chat">
+        <div class="wx-chead">项目讨论群 <small>（8）</small></div>
+        <div class="wx-msgs">
+          <div class="wx-sys">10:36</div>
+          <div class="wx-msg"><span class="mini" style="background:#4e8ef7">林</span><div class="b">新版设计稿发群里了，大家看看。</div></div>
+          <div class="wx-msg me"><div class="b">收到，我下午看下。</div><span class="mini" style="background:linear-gradient(135deg,#f6d365,#fda085); color:#5a2a12">陈</span></div>
+          <div class="wx-msg"><span class="mini" style="background:#9b59b6">周</span><div class="b">这个按钮颜色能再深一点吗？</div></div>
+          <div class="wx-msg me"><div class="b">好的，我调一下。</div><span class="mini" style="background:linear-gradient(135deg,#f6d365,#fda085); color:#5a2a12">陈</span></div>
+          <div class="wx-msg"><span class="mini" style="background:#2ecc71">王</span><div class="b">构建已经过了，可以合。</div></div>
+        </div>
+        <div class="wx-input">
+          <div class="wx-tools">${APP_ICONS.smile}${APP_ICONS.folder}${APP_ICONS.scissor}${APP_ICONS.chat}<span class="push">${APP_ICONS.mic}</span></div>
+          <div class="wx-entry"><span class="ph">输入消息…</span><span class="wx-send">发送</span></div>
+        </div>
+      </div>
+    </div>`;
+}
+
+function neteaseMarkup() {
+  const side = [
+    ['发现音乐', true], ['播客', false], ['视频', false], ['关注', false], ['直播', false],
+  ].map(x => `<div class="it${x[1] ? ' on' : ''}">${APP_ICONS.music}<span>${x[0]}</span></div>`).join('');
+  const mine = ['我喜欢的音乐', '本地与下载', '最近播放'].map(x =>
+    `<div class="it">${APP_ICONS.heart}<span>${x}</span></div>`).join('');
+  const lists = ['写作背景音', '夜晚电台', '通勤歌单'].map(x =>
+    `<div class="it">${APP_ICONS.list}<span>${x}</span></div>`).join('');
+  const cards = [
+    ['深夜编码 · 合成器氛围', '42 首 · 电子', '夜', 'linear-gradient(135deg,#243b6b,#5b4b8a)'],
+    ['专注一小时 · 轻电子', '36 首 · 专注', '专', 'linear-gradient(135deg,#134e5e,#71b280)'],
+    ['傍晚驾驶 · 城市流行', '28 首 · 流行', '驾', 'linear-gradient(135deg,#b24592,#f15f79)'],
+    ['民谣与木吉他', '54 首 · 民谣', '民', 'linear-gradient(135deg,#c79081,#dfa579)'],
+    ['咖啡馆爵士', '31 首 · 爵士', '爵', 'linear-gradient(135deg,#3e5151,#decba4)'],
+    ['轻电子合成器', '25 首 · 电子', '电', 'linear-gradient(135deg,#2b5876,#4e4376)'],
+  ].map(c => `<div class="ne-card"><div class="cov" style="background:${c[3]}"><b>${c[2]}</b></div>` +
+    `<div class="ttl">${c[0]}</div><div class="sub">${c[1]}</div></div>`).join('');
+  return `
+    <div class="barline ne-title">
+      <div class="lights"><i class="r"></i><i class="y"></i><i class="g"></i></div>
+      <div class="ne-brand"><img src="assets/icon-netease.png" alt=""><span>网易云音乐</span></div>
+      <div class="ne-navarrows">${IC.chevL}${IC.chevR}</div>
+    </div>
+    <div class="ne-body">
+      <div class="ne-side">
+        <div class="head">推荐</div>${side}
+        <div class="head">我的音乐</div>${mine}
+        <div class="head">创建的歌单</div>${lists}
+      </div>
+      <div class="ne-main">
+        <div class="ne-top">
+          <div class="ne-pill">${IC.search}<span>搜索音乐、歌手、歌单</span></div>
+          <div class="ne-avatar"></div>
+        </div>
+        <div class="ne-h">推荐歌单 <span>为你精选</span></div>
+        <div class="ne-cards">${cards}</div>
+      </div>
+    </div>
+    <div class="ne-player">
+      <div class="ne-art">夜</div>
+      <div class="ne-track"><div class="t">晚风</div><div class="a">林间 · 合成器</div></div>
+      <div class="ne-ctrls">${APP_ICONS.prev}<span class="play">${APP_ICONS.play}</span>${APP_ICONS.next}${APP_ICONS.heart}</div>
+      <div class="ne-prog">
+        <div class="ne-bar"><i></i></div>
+        <div class="ne-times"><span>1:24</span><span>3:42</span></div>
+      </div>
+    </div>`;
+}
+
+function youtubeMarkup() {
+  const vids = [
+    ['Tiling windows on macOS, the calm way', 'Dev Notes', '12:04', '2×2', 'linear-gradient(135deg,#1e3c72,#2a5298)', '#4e8ef7'],
+    ['Keyboard-first window management', 'Maker Lab', '08:31', '⌘ X', 'linear-gradient(135deg,#42275a,#734b6d)', '#9b59b6'],
+    ['Ambient coding session — late night', 'Lofi Desk', '1:02:11', '♪', 'linear-gradient(135deg,#0f3443,#34e89e)', '#27ae60'],
+    ['Hammerspoon tips you actually need', 'Keyboard Club', '06:48', 'λ', 'linear-gradient(135deg,#5f2c82,#49a09d)', '#8e44ad'],
+    ['Designing a minimal launch video', 'Studio Journal', '14:22', '▶', 'linear-gradient(135deg,#1d976c,#93f9b9)', '#16a085'],
+    ['Why I keep one desktop per project', 'Calm Productivity', '09:15', '4+2', 'linear-gradient(135deg,#c31432,#240b36)', '#e74c3c'],
+  ].map(v => `<div class="vid">
+    <div class="thumb" style="background:${v[4]}"><b style="font-size:22px;font-weight:700;color:rgba(255,255,255,.92)">${v[3]}</b><span class="dur">${v[2]}</span></div>
+    <div class="row"><div class="ch" style="background:${v[5]}">${v[1][0]}</div>
+    <div class="meta"><div class="title">${v[0]}</div><div class="by">${v[1]} · 12K views</div></div></div>
+  </div>`).join('');
+  return `
+    <div class="ch-tabs">
+      <div class="lights"><i class="r"></i><i class="y"></i><i class="g"></i></div>
+      <div class="ch-tab"><span class="fav"></span><span>YouTube</span><span class="x">×</span></div>
+      <div class="ch-tab dim"><span class="fav g">G</span><span>Google</span></div>
+      <div class="ch-plus">+</div>
+    </div>
+    <div class="ch-toolbar">
+      <div class="ch-nav">${IC.chevL}${IC.chevR}<span style="opacity:.8">⟳</span></div>
+      <div class="ch-omni"><span class="lock">🔒</span><span class="url">youtube.com</span><span class="star">☆</span></div>
+      <div class="ch-profile">D</div>
+    </div>
+    <div class="yt">
+      <div class="yt-head">
+        <div class="yt-burger"><i></i><i></i><i></i></div>
+        <div class="yt-logo"><span class="icon"></span><span>YouTube</span></div>
+        <div class="yt-search"><span class="inner">Search</span><span class="btn">${IC.search}</span></div>
+        <span class="yt-signin">Sign in</span>
+      </div>
+      <div class="yt-body">
+        <div class="yt-nav">
+          <div class="it on">${APP_ICONS.home}<span>Home</span></div>
+          <div class="it">${APP_ICONS.shorts}<span>Shorts</span></div>
+          <div class="it">${APP_ICONS.subs}<span>Subscriptions</span></div>
+          <div class="it">${APP_ICONS.user}<span>You</span></div>
+          <div class="grp">You</div>
+          <div class="it">${APP_ICONS.clock}<span>History</span></div>
+          <div class="it">${APP_ICONS.list}<span>Watch later</span></div>
+        </div>
+        <div class="yt-main">
+          <div class="yt-chips"><span class="yt-chip on">All</span><span class="yt-chip">Music</span><span class="yt-chip">Mixes</span><span class="yt-chip">Coding</span><span class="yt-chip">Live</span></div>
+          <div class="yt-grid">${vids}</div>
+        </div>
+      </div>
+    </div>`;
+}
+
 // ---- build the desktop ----------------------------------------------------
 const stage = document.getElementById('stage');
 const world = document.getElementById('world');
@@ -388,8 +556,9 @@ const wins = DATA.map((d, i) => {
 });
 
 const DOCK_ICONS = ['finder', 'safari', 'chrome', 'xcode', 'terminal', 'cursor',
-  'hammerspoon', 'claude', 'chatgpt', 'notes', 'appstore', 'settings', 'activity'];
-const DOCK_RUNNING = new Set(['finder', 'terminal', 'cursor', 'hammerspoon']);
+  'hammerspoon', 'wechat', 'netease', 'claude', 'chatgpt', 'notes', 'appstore',
+  'settings', 'activity'];
+const DOCK_RUNNING = new Set(['finder', 'terminal', 'cursor', 'hammerspoon', 'wechat', 'netease', 'chrome']);
 dock.innerHTML = '<div class="dock-inner">'
   + DOCK_ICONS.map(n => `<div class="dock-item"><img src="assets/icon-${n}.png" alt="">`
       + (DOCK_RUNNING.has(n) ? '<span class="dot"></span>' : '') + '</div>').join('')
@@ -429,6 +598,27 @@ buildHud(hud6, [
   { label: 'Desktop 2', frames: G4 },
   { label: 'Desktop 3', frames: G2 },
 ]);
+
+// Non-Cursor windows that stay on the home desktop: tile4x only moves the
+// configured app (Cursor), so these remain behind when the desktop slides.
+const EXTRA_WINS = [
+  { cls: 'wechat', html: wechatMarkup(), z: 26,
+    frame: { x: 240, y: 230, w: 760, h: 560 } },
+  { cls: 'netease', html: neteaseMarkup(), z: 34,
+    frame: { x: 500, y: 525, w: 740, h: 410 } },
+  { cls: 'chromeapp', html: youtubeMarkup(), z: 25,
+    frame: { x: 560, y: 80, w: 900, h: 550 } },
+];
+for (const def of EXTRA_WINS) {
+  const el = document.createElement('div');
+  el.className = 'appwin ' + def.cls;
+  el.style.width = def.frame.w + 'px';
+  el.style.height = def.frame.h + 'px';
+  el.style.zIndex = String(def.z);
+  el.style.transform = `translate3d(${def.frame.x}px, ${def.frame.y}px, 0)`;
+  el.innerHTML = def.html;
+  world.appendChild(el);
+}
 
 const RING_R = 60;
 const RING_LEN = 2 * Math.PI * RING_R;
@@ -538,7 +728,7 @@ function applyWin(i, st) {
   set(w.ui, 'transform', `scale(${z})`);
   set(w.chat, 'width', st.chatW + 'px');
   set(w.el, 'opacity', String(st.opacity));
-  set(w.el, 'zIndex', String(10 + i + st.extraZ));
+  set(w.el, 'zIndex', String(20 + i * 4 + st.extraZ));
   set(w.el, 'visibility', st.opacity <= 0.001 ? 'hidden' : 'visible');
   set(w.glow, 'opacity', String(st.glow));
 }
@@ -569,7 +759,7 @@ function chromeAt(t) {
 }
 
 const CUES = [
-  [0.35, 2.30, 'Four Cursor windows. One messy desktop.'],
+  [0.30, 2.62, 'WeChat, music, YouTube, Cursor. One messy desktop.'],
   [2.78, 4.02, 'Hold <kbd>⌘</kbd><kbd>⇧</kbd><kbd>X</kbd>'],
   [4.88, 6.20, 'New desktop. Clean 2×2.'],
   [6.52, 8.20, 'Dock and Stage Manager step aside.'],

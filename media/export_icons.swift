@@ -19,6 +19,8 @@ let apps: [(String, String)] = [
     ("appstore", "/System/Applications/App Store.app"),
     ("settings", "/System/Applications/System Settings.app"),
     ("activity", "/System/Applications/Utilities/Activity Monitor.app"),
+    ("wechat", "/Applications/WeChat.app"),
+    ("netease", "/Applications/NeteaseMusic.app"),
     ("trash", "/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/TrashIcon.icns"),
 ]
 
