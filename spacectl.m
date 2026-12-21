@@ -16,13 +16,18 @@
 //   dock-autohide [on|off] read or set the Dock's auto-hide (global setting)
 //   panel-edge <wid> <x> <y> <w> <h> [wait <edge_x> <tol> <timeout_ms>]
 //                         divider lines inside a window (JSON)
+//   screen-allow [--check] [--target <id>]... [--path <abs-path>]...
+//                         extend macOS's screen-capture approval cache so the
+//                         periodic Screen Recording prompt stays quiet
 //   version
 //
-// Exit codes: 0 ok, 1 failed, 2 bad usage, 3 unsupported on this macOS.
+// Exit codes: 0 ok, 1 failed, 2 bad usage, 3 unsupported on this macOS,
+//             4 Full Disk Access is needed for screen-allow.
 
 #import <AppKit/AppKit.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <dlfcn.h>
+#include <limits.h>
 #include <mach-o/dyld.h>
 #include <math.h>
 #include <mach-o/loader.h>
@@ -853,6 +858,240 @@ static int cmd_panel_edge(int argc, char **argv) {
     return 0;
 }
 
+// ---- screen recording approval cache --------------------------------------
+//
+// macOS 15.1+ records per-app Screen Recording approvals in replayd's group
+// container. There is no "always allow" policy (didPresentScreenCapturePrivacyHint
+// only understands 30 and 90 day intervals); the periodic prompt is driven by
+// the age of kScreenCaptureApprovalLastUsed / kScreenCapturePrivacyHintDate.
+// Pushing those dates far into the future keeps the prompt away, and tile4x
+// refreshes them daily because replayd rewrites LastUsed after each capture.
+
+static const char *kScreenApprovalsPath =
+    "Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist";
+static const long kScreenApprovalPolicy = 7776000;  // 90 days
+
+static id screen_display_value(id value) {
+    if ([value isKindOfClass:[NSDate class]]) {
+        NSISO8601DateFormatter *formatter = [[NSISO8601DateFormatter alloc] init];
+        return [formatter stringFromDate:(NSDate *)value];
+    }
+    if ([value isKindOfClass:[NSDictionary class]]) {
+        NSMutableDictionary *out = [NSMutableDictionary dictionary];
+        for (id key in (NSDictionary *)value) {
+            out[[key description]] = screen_display_value(((NSDictionary *)value)[key]);
+        }
+        return out;
+    }
+    if ([value isKindOfClass:[NSArray class]]) {
+        NSMutableArray *out = [NSMutableArray array];
+        for (id item in (NSArray *)value) [out addObject:screen_display_value(item)];
+        return out;
+    }
+    if ([value isKindOfClass:[NSString class]] || [value isKindOfClass:[NSNumber class]]) {
+        return value;
+    }
+    return [value description] ?: @"";
+}
+
+static void print_screen_json(NSDictionary *report) {
+    NSError *error = nil;
+    NSData *json = [NSJSONSerialization dataWithJSONObject:report
+                                                  options:NSJSONWritingSortedKeys
+                                                    error:&error];
+    if (!json) fail(1, "cannot encode JSON report: %s", error.localizedDescription.UTF8String);
+    fwrite(json.bytes, 1, json.length, stdout);
+    fputc('\n', stdout);
+}
+
+static bool screen_key_is_ours(NSString *key) {
+    NSString *lower = key.lowercaseString;
+    return [lower containsString:@"hammerspoon"] ||
+           [lower containsString:@"tile4x"] ||
+           [lower containsString:@"spacectl"];
+}
+
+static int cmd_screen_allow(int argc, char **argv) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSMutableArray<NSString *> *targets = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    void (^add_target)(NSString *) = ^(NSString *target) {
+        if (target.length > 0 && ![seen containsObject:target]) {
+            [seen addObject:target];
+            [targets addObject:target];
+        }
+    };
+    void (^add_path)(NSString *) = ^(NSString *path) {
+        add_target(path);
+        BOOL is_dir = NO;
+        [fm fileExistsAtPath:path isDirectory:&is_dir];
+        NSString *url = [NSURL fileURLWithPath:path isDirectory:is_dir].absoluteString;
+        add_target(url);
+        if (is_dir && ![url hasSuffix:@"/"]) add_target([url stringByAppendingString:@"/"]);
+    };
+
+    add_target(@"org.hammerspoon.Hammerspoon");
+    add_path(@"/Applications/Hammerspoon.app");
+
+    char exe[PATH_MAX];
+    uint32_t exe_size = sizeof(exe);
+    if (_NSGetExecutablePath(exe, &exe_size) == 0) {
+        NSString *raw_path = [NSString stringWithUTF8String:exe];
+        if (raw_path) add_path(raw_path);
+        char resolved[PATH_MAX];
+        const char *real = realpath(exe, resolved);
+        NSString *exe_path = [NSString stringWithUTF8String:real ? resolved : exe];
+        if (exe_path) add_path(exe_path);
+    }
+
+    bool check_only = false;
+    for (int i = 2; i < argc; i++) {
+        if (strcmp(argv[i], "--check") == 0) {
+            check_only = true;
+        } else if (strcmp(argv[i], "--target") == 0 && i + 1 < argc) {
+            NSString *target = [NSString stringWithUTF8String:argv[++i]];
+            if (!target) fail(2, "invalid target '%s'", argv[i]);
+            add_target(target);
+        } else if (strcmp(argv[i], "--path") == 0 && i + 1 < argc) {
+            NSString *path = [NSString stringWithUTF8String:argv[++i]];
+            if (!path) fail(2, "invalid path '%s'", argv[i]);
+            if (![path isAbsolutePath]) fail(2, "--path requires an absolute path");
+            add_path(path);
+        } else {
+            fail(2, "unknown or incomplete argument '%s'", argv[i]);
+        }
+    }
+
+    NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:
+                      [NSString stringWithUTF8String:kScreenApprovalsPath]];
+    NSError *error = nil;
+    NSData *data = [NSData dataWithContentsOfFile:path options:0 error:&error];
+    if (!data) {
+        if (![fm fileExistsAtPath:path]) {
+            fail(1, "ScreenCaptureApprovals.plist not found at %s", path.UTF8String);
+        }
+        fail(4, "Full Disk Access is required to read ScreenCaptureApprovals.plist (%s) "
+                "Grant it to Hammerspoon (or the app running spacectl) in System Settings > "
+                "Privacy & Security > Full Disk Access, then retry.",
+             error.localizedDescription.UTF8String);
+    }
+
+    id plist = nil;
+    if (data.length > 0) {
+        plist = [NSPropertyListSerialization propertyListWithData:data
+                                                          options:NSPropertyListMutableContainersAndLeaves
+                                                           format:NULL
+                                                            error:&error];
+        if (!plist) fail(1, "cannot parse %s: %s", path.UTF8String, error.localizedDescription.UTF8String);
+    }
+    NSMutableDictionary *entries = nil;
+    if (!plist) {
+        entries = [NSMutableDictionary dictionary];
+    } else if ([plist isKindOfClass:[NSMutableDictionary class]]) {
+        entries = (NSMutableDictionary *)plist;
+    } else if ([plist isKindOfClass:[NSDictionary class]]) {
+        entries = [(NSDictionary *)plist mutableCopy];
+    } else {
+        fail(1, "unexpected plist format in %s", path.UTF8String);
+    }
+
+    for (id key in [entries allKeys]) {
+        if ([key isKindOfClass:[NSString class]] && screen_key_is_ours((NSString *)key)) {
+            add_target((NSString *)key);
+        }
+    }
+
+    if (check_only) {
+        NSMutableDictionary *summary = [NSMutableDictionary dictionary];
+        for (NSString *key in entries) {
+            summary[key] = screen_display_value(entries[key]);
+        }
+        print_screen_json(@{
+            @"ok": @YES,
+            @"readable": @YES,
+            @"wrote": @NO,
+            @"path": path,
+            @"entries": summary,
+        });
+        return 0;
+    }
+
+    NSString *support_dir = [NSHomeDirectory() stringByAppendingPathComponent:
+                             @"Library/Application Support/tile4x"];
+    NSString *backup = [support_dir stringByAppendingPathComponent:
+                        @"ScreenCaptureApprovals.backup.plist"];
+    if (![fm createDirectoryAtPath:support_dir
+        withIntermediateDirectories:YES
+                         attributes:nil
+                              error:&error]) {
+        fail(1, "cannot create %s: %s", support_dir.UTF8String, error.localizedDescription.UTF8String);
+    }
+    if (![fm fileExistsAtPath:backup]) {
+        if (![data writeToFile:backup options:NSDataWritingAtomic error:&error]) {
+            fail(1, "cannot back up approvals to %s: %s", backup.UTF8String,
+                 error.localizedDescription.UTF8String);
+        }
+        [fm setAttributes:@{ NSFilePosixPermissions: @(0600) }
+             ofItemAtPath:backup
+                    error:NULL];
+    }
+
+    NSDate *future = [NSDate dateWithTimeIntervalSinceNow:
+                      100.0 * 365.2425 * 24.0 * 60.0 * 60.0];
+    for (NSString *target in targets) {
+        NSMutableDictionary *entry = nil;
+        id existing = entries[target];
+        if ([existing isKindOfClass:[NSDictionary class]]) {
+            entry = [(NSDictionary *)existing mutableCopy];
+        } else {
+            // Old approvals stored a bare NSDate; rewrite them as a dictionary.
+            entry = [NSMutableDictionary dictionary];
+        }
+        entry[@"kScreenCapturePrivacyHintPolicy"] = @(kScreenApprovalPolicy);
+        entry[@"kScreenCapturePrivacyHintDate"] = future;
+        entry[@"kScreenCaptureApprovalLastAlerted"] = future;
+        entry[@"kScreenCaptureApprovalLastUsed"] = future;
+        entries[target] = entry;
+    }
+
+    NSData *encoded = [NSPropertyListSerialization dataWithPropertyList:entries
+                                                                 format:NSPropertyListBinaryFormat_v1_0
+                                                                options:0
+                                                                  error:&error];
+    if (!encoded) fail(1, "cannot encode approvals: %s", error.localizedDescription.UTF8String);
+    NSDictionary *old_attrs = [fm attributesOfItemAtPath:path error:NULL];
+    NSNumber *perms = old_attrs[NSFilePosixPermissions] ?: @(0600);
+    if (![encoded writeToFile:path options:NSDataWritingAtomic error:&error]) {
+        fail(1, "cannot write %s: %s (grant Full Disk Access to Hammerspoon or spacectl)",
+             path.UTF8String, error.localizedDescription.UTF8String);
+    }
+    [fm setAttributes:@{ NSFilePosixPermissions: perms } ofItemAtPath:path error:NULL];
+
+    bool replayd_signaled = false;
+    NSTask *task = [[NSTask alloc] init];
+    task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/killall"];
+    task.arguments = @[ @"-HUP", @"replayd" ];
+    NSError *launch_error = nil;
+    if ([task launchAndReturnError:&launch_error]) {
+        [task waitUntilExit];
+        replayd_signaled = task.terminationStatus == 0;
+    }
+
+    NSISO8601DateFormatter *formatter = [[NSISO8601DateFormatter alloc] init];
+    print_screen_json(@{
+        @"ok": @YES,
+        @"readable": @YES,
+        @"wrote": @YES,
+        @"path": path,
+        @"backup": backup,
+        @"future": [formatter stringFromDate:future],
+        @"policy": @(kScreenApprovalPolicy),
+        @"targets": targets,
+        @"replayd_signaled": @(replayd_signaled),
+    });
+    return 0;
+}
+
 static void usage(FILE *stream) {
     fputs("usage: spacectl <command> [args]\n"
           "\n"
@@ -868,6 +1107,10 @@ static void usage(FILE *stream) {
           "  panel-edge <wid> <x> <y> <w> <h> [band | wait <from_x> <to_x> <tol> <timeout_ms>]\n"
           "                        divider lines and the chat input row inside a\n"
           "                        window (JSON)\n"
+          "  screen-allow [--check] [--target <id>]... [--path <abs-path>]...\n"
+          "                        extend replayd's screen-capture approvals so\n"
+          "                        macOS stops asking for Screen Recording (needs\n"
+          "                        Full Disk Access; exit 4 without it)\n"
           "  version\n",
           stream);
 }
@@ -922,6 +1165,9 @@ int main(int argc, char **argv) {
         }
         if (strcmp(cmd, "panel-edge") == 0 && (argc == 7 || argc == 8 || argc == 12)) {
             return cmd_panel_edge(argc, argv);
+        }
+        if (strcmp(cmd, "screen-allow") == 0) {
+            return cmd_screen_allow(argc, argv);
         }
         usage(stderr);
         return 2;

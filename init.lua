@@ -27,8 +27,9 @@
 -- entitled connection, which yields a proper, clean Space with real wallpaper.
 --
 -- spacectl (a small ObjC helper) still does the window->Space moves, frame
--- placement is via hs.window, and the Space switching is done by pressing the
--- desktop thumbnails in Mission Control.
+-- placement is via hs.window. Switching to a Space that already exists uses
+-- spacectl's instant focus; only creating a Space (and entering its thumbnail)
+-- goes through Mission Control's AX interface.
 
 local M = {}
 
@@ -69,6 +70,8 @@ local spaces = require("tile4x.lib.spaces").new(ctx)
 ctx.spaces = spaces
 local zoom = require("tile4x.lib.zoom").new(ctx)
 ctx.zoom = zoom
+local screenrec = require("tile4x.lib.screenrec").new(ctx)
+ctx.screenrec = screenrec
 local session = require("tile4x.lib.session").new(ctx)
 ctx.session = session
 local hotkey = require("tile4x.lib.hotkey").new(ctx)
@@ -97,6 +100,8 @@ local leave = session.leave
 local adopt_new_windows = session.adopt_new_windows
 local close_windows = session.close_windows
 local cleanup_on_start = session.cleanup_on_start
+local start_screenrec = screenrec.start
+local stop_screenrec = screenrec.stop
 
 -- ---- automatic adoption and close reflow ----------------------------------
 --
@@ -376,6 +381,7 @@ function M.start()
     -- does, so the button has to be let go of here too.
     hs.shutdownCallback = release_in_flight_drag
     on_space_change()
+    start_screenrec()
     log("ready: hold %s for %g s", combo_label(), HOLD_SECONDS)
     -- Deferred so a reload returns immediately; the cleanup may drive
     -- Mission Control for a few seconds.
@@ -389,6 +395,7 @@ end
 function M.stop()
     release_in_flight_drag()
     cancel_hold()
+    stop_screenrec()
     local st = state()
     st.armed = false
     st.x_down = false

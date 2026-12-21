@@ -313,7 +313,10 @@ function M.new(core, store, windows)
         for _, p in ipairs(plan) do
             local w = handles[p.id]
             if w and p.want then
-                pcall(function() w:setFrame(p.want, 0) end)
+                local ok, frame = pcall(function() return w:frame() end)
+                if not ok or not frame or not frames_equal(frame, p.want, 1) then
+                    pcall(function() w:setFrame(p.want, 0) end)
+                end
             end
         end
     end
@@ -326,8 +329,14 @@ function M.new(core, store, windows)
         local deadline = hs.timer.absoluteTime() + (tonumber(timeout) or (restoring and 1.5 or 3)) * 1e9
         local tolerance = restoring and 8 or (GAP < 2 and 0 or 1)
         local delay = 60
+        -- Give the write that was just made (stage_frames or the previous pass)
+        -- time to land before writing again: re-sending a frame every pass while
+        -- the app is still applying the last one makes the window move in steps.
+        local grace = 150
+        local waited = 0
         while next(pending) do
             local refresh = false
+            local rewrite = waited >= grace
             for id, want in pairs(pending) do
                 local w = handles[id]
                 local ok, frame = pcall(function() return w and w:frame() end)
@@ -337,13 +346,15 @@ function M.new(core, store, windows)
                     w:unminimize()
                 elseif frames_equal(frame, want, tolerance) then
                     pending[id] = nil
-                else
+                elseif rewrite then
                     w:setFrame(want, 0)
                 end
             end
             if not next(pending) then return true end
             if hs.timer.absoluteTime() >= deadline then return false end
             sleep_ms(delay)
+            if rewrite then waited = 0 end
+            waited = waited + delay
             delay = math.min(200, delay + 40)
             if refresh then handles = target_handles() end
         end

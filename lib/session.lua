@@ -717,10 +717,26 @@ function M.new(ctx)
         end
     end
 
+    local function focused_space_now()
+        local ok, current = pcall(hs.spaces.focusedSpace)
+        if ok and current then return tonumber(current) end
+        return nil
+    end
+
     local function switch_to_space(sid, mc_open)
-        if currentSpace() == sid then
+        if focused_space_now() == tonumber(sid) then
             if mc_open then closeMissionControl() end
             return true
+        end
+        -- An instant switch avoids the Mission Control open/close animations and
+        -- the slow AX tree walks behind them. Mission Control stays for the paths
+        -- that already have it on screen (a freshly created Space).
+        if not mc_open then
+            local res = spacectl("focus", tostring(sid))
+            if type(res) == "table" and res.focused and tonumber(res.space) == tonumber(sid) then
+                return true
+            end
+            log("adopt: spacectl focus %s failed, using Mission Control", tostring(sid))
         end
         local ok = false
         if mc_open then
@@ -729,8 +745,6 @@ function M.new(ctx)
             ok = pressDesktop(sid)
         end
         if not ok then
-            log("adopt: Mission Control switch to %s failed, using spacectl focus", tostring(sid))
-            spacectl("focus", tostring(sid))
             ok = waitSwitched(sid) or currentSpace() == sid
         end
         return ok
@@ -1028,6 +1042,13 @@ function M.new(ctx)
                 wrote_state = true
                 local sid = saved.spaces[target]
                 ensure_stage_manager_off()
+                -- Cursor's zoom is per window, and the new window still sits on the
+                -- Space in front here: zoom it now, where it takes the focus, rather
+                -- than after the move when the focus request is refused.
+                local zoomed = 0
+                if handles and handles[live.id] and focused_space_now() == live.space then
+                    zoomed = normalize_fonts(handles, { live.id }, TILE_ZOOM_LEVEL)
+                end
                 if live.space ~= sid then
                     local moved, merr = move_group({ entry }, sid)
                     if not moved then
@@ -1046,7 +1067,10 @@ function M.new(ctx)
                     end
                 end
                 local reset_id = cancel_zoom_in(group)
-                local normalize_ids = { live.id }
+                local normalize_ids = {}
+                if zoomed == 0 then
+                    normalize_ids[#normalize_ids + 1] = live.id
+                end
                 if reset_id and reset_id ~= live.id then
                     normalize_ids[#normalize_ids + 1] = reset_id
                 end

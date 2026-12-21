@@ -388,46 +388,59 @@ function M.new(ctx)
             and math.abs(a.width - b.width) <= 1
     end
 
+    -- Where to grab the divider: at the pointer's height when it is already over
+    -- the window, so the drag does not also pull the pointer up or down.
+    local function drag_y(f)
+        local pt = mouse_position()
+        if pt and pt.y >= f.y and pt.y < f.y + f.h then return math.floor(pt.y) end
+        return f.y + math.floor(f.h / 2)
+    end
+
     -- Once the window is at its new frame, wait for Cursor to draw the new zoom
-    -- level, read where the chat box sits then, and slide its left divider so the
-    -- box keeps `share` of the window. The box's right edge (the chat list's line)
-    -- is Cursor's own and stays where it is, so the left divider lands at
-    -- `right - share * width`, not `width - share * width`: the box does not reach
-    -- the window's right edge. The result is read back once, because Cursor
-    -- clamps the box at its narrowest and widest and a drag that lands anywhere
-    -- else is worth another try.
+    -- level, read where the chat panel's left divider sits then, and slide that
+    -- divider so the editor/chat split keeps `share` of the window. The chat list
+    -- on the panel's right is Cursor's own: it scales with the interface zoom, so
+    -- preserving the box width instead lets the list push the divider right.
+    --
+    -- The result is read back once. Cursor clamps the divider at its narrowest
+    -- and widest, and a target the current zoom level cannot reach must not be
+    -- dragged at again: repeating the drag only warps the pointer and jitters the
+    -- window for no change in layout.
     local function keep_panel_share(w, want, seq, started, layout0, before_w)
         local st = state()
-        local share = layout0.width / before_w
+        local share = layout0.chat / before_w
         local deadline = hs.timer.absoluteTime() + PANEL_WAIT * 1e9
         local last = nil
 
-        local function slide(f, lay, tries)
+        local function slide(f, lay)
             local target = share * f.w
-            local to_x = f.x + lay.right - target
             local from_x = f.x + lay.chat
+            local to_x = f.x + target
             if math.abs(from_x - to_x) < 4 then
-                log("zoom: chat %d px, already in place", math.floor(target))
+                log("zoom: chat divider %d px, already in place", math.floor(target))
                 return
             end
-            drag_divider(from_x, to_x, f.y + math.floor(f.h / 2), seq, function()
-                log("zoom: chat in place after %d ms", math.floor((hs.timer.absoluteTime() - started) / 1e6))
-                local ok, f2 = pcall(function() return w:frame() end)
-                if not ok or not f2 then return end
-                measure_edges(w, f2, nil, function(res)
+            drag_divider(from_x, to_x, drag_y(f), seq, function()
+                log("zoom: chat divider in place after %d ms",
+                    math.floor((hs.timer.absoluteTime() - started) / 1e6))
+                hs.timer.doAfter(0.18, function()
                     if st.zoom_seq ~= seq then return end
-                    local lay2 = res and chat_layout(res)
-                    if not lay2 then return end
-                    local target2 = share * f2.w
-                    local off = math.abs(lay2.width - target2)
-                    if off <= math.max(4, target2 * 0.02) then
-                        log("zoom: chat %d px of %d kept", math.floor(lay2.width), math.floor(f2.w))
-                    elseif tries < 3 then
-                        log("zoom: chat %d px, wanted %d; sliding again", math.floor(lay2.width), math.floor(target2))
-                        slide(f2, lay2, tries + 1)
-                    else
-                        log("zoom: chat %d px, wanted %d; giving up", math.floor(lay2.width), math.floor(target2))
-                    end
+                    local ok, f2 = pcall(function() return w:frame() end)
+                    if not ok or not f2 then return end
+                    measure_edges(w, f2, nil, function(res)
+                        if st.zoom_seq ~= seq then return end
+                        local lay2 = res and chat_layout(res)
+                        if not lay2 then return end
+                        local target2 = share * f2.w
+                        local off = math.abs(lay2.chat - target2)
+                        if off <= math.max(4, target2 * 0.02) then
+                            log("zoom: chat divider %d px of %d kept",
+                                math.floor(lay2.chat), math.floor(f2.w))
+                        else
+                            log("zoom: chat divider %d px, wanted %d; clamped",
+                                math.floor(lay2.chat), math.floor(target2))
+                        end
+                    end)
                 end)
             end)
         end
@@ -444,9 +457,9 @@ function M.new(ctx)
                 if st.zoom_seq ~= seq then return end
                 local lay = res and chat_layout(res)
                 local settled = lay and same_layout(lay, last)
-                local moved = lay and math.abs(lay.width - layout0.width) > 3
+                local moved = lay and math.abs(lay.chat - layout0.chat) > 3
                 if settled and (moved or hs.timer.absoluteTime() >= deadline) then
-                    slide(f, lay, 1)
+                    slide(f, lay)
                 elseif hs.timer.absoluteTime() < deadline then
                     if lay then last = lay end
                     hs.timer.doAfter(PANEL_POLL, poll)

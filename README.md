@@ -30,7 +30,8 @@ cd tile4x
 ```
 
 The script builds both helpers, runs the `spacectl` self-check, symlinks the checkout to
-`~/.hammerspoon/tile4x` and appends a loader to `~/.hammerspoon/init.lua`.
+`~/.hammerspoon/tile4x`, appends a loader to `~/.hammerspoon/init.lua` and installs a
+LaunchAgent that opens Hammerspoon at login, so tile4x is ready after a reboot.
 Re-run it after pulling updates.
 
 Then:
@@ -41,7 +42,12 @@ Then:
    it to find the Agent chat box in the window's own picture, so the box keeps
    its share of the window when it zooms; without it the zoom still works, it
    just leaves the box where Cursor puts it.
-3. Reload Hammerspoon (menu bar icon → Reload Config).
+3. To stop macOS from periodically asking about Screen Recording, grant
+   **Full Disk Access** to Hammerspoon (same pane). macOS 27.2 has no permanent
+   "Always Allow" option for Screen Recording; tile4x extends `replayd`'s
+   approval cache for Hammerspoon and refreshes it daily while running.
+   `spacectl screen-allow --check` shows the cached entries.
+4. Restart Hammerspoon (menu bar icon → Quit, then open it again).
 
 On load, tile4x checks that everything it needs is present. If something is
 missing it shows the reason on screen instead of failing silently later.
@@ -83,12 +89,12 @@ missing it shows the reason on screen instead of failing silently later.
 - **Option+X while pointing at a window** (tiled desktops only): that window
   fills the whole tiled area and its interface zoom goes back to the app's
   default size. Press it again to put it back where it was, with the small
-  `tile_zoom_level` font. The Agent chat box — the panel between the editor and
-  the chat list, the one with the input row at the bottom — keeps its share of
-  the window: Cursor stores it at a fixed width in page pixels, so tile4x slides
-  the divider on the box's left back after the resize. The chat list on the
-  other side is never dragged. The frame changes with no animation, so it is
-  immediate; the divider follows a moment later. Everywhere else Option+X is
+  `tile_zoom_level` font. The divider between the editor and the Agent chat box
+  — the panel with the input row at the bottom, immediately left of the chat
+  list — keeps its share of the window: Cursor sizes the panes in fixed page
+  pixels, so tile4x slides that divider once after the resize. The chat list on
+  the other side is never dragged. The frame changes with no animation, so it
+  is immediate; the divider follows a moment later. Everywhere else Option+X is
   left alone.
 
 Every window that gets tiled is set to `tile_zoom_level` on the way in, and to
@@ -189,15 +195,16 @@ Reload Hammerspoon after changing it.
   Some apps also ignore a frame written while their window sits on a desktop
   that is not showing, so switching to a tiled desktop re-checks that
   desktop's windows and corrects the ones that did not take the frame.
-- Cursor keeps its Agent chat box at a fixed width in page pixels, so a bigger
-  window at the same font leaves the box a smaller share of it (and a font
-  change moves it again). Option+X finds the box by its input row — the one
-  wide, slightly brighter band at the bottom that only the chat box has — and
-  drags the divider between the editor and the box to the share the box had
-  before the zoom. The chat list beside it is left alone: its width is Cursor's
-  own, and a picture without that input row is left as it is rather than
-  guessed at from the other lines. The input row only counts inside the chat
-  box, the panel immediately left of the chat list at the window's right edge:
+- Cursor sizes its panes in fixed page pixels, so a bigger window at the same
+  font — and a font change — moves the divider between the editor and the Agent
+  chat box to a different share of the window. Option+X finds the box by its
+  input row — the one wide, slightly brighter band at the bottom that only the
+  chat box has — and drags the divider on the box's left to the share that
+  divider had before the zoom. The chat list beside it is left alone: its width
+  is Cursor's own, and a picture without that input row is left as it is rather
+  than guessed at from the other lines. The input row only counts inside the
+  chat box, the panel immediately left of the chat list at the window's right
+  edge:
   a bright row in the editor — a video preview's controls, a terminal, a
   picture — is not a composer, and dragging the line beside it would widen the
   wrong panel, such as the git sidebar.
@@ -211,9 +218,12 @@ Reload Hammerspoon after changing it.
   misses the move).
 - The chat box is read from the window's picture before each Option+X zoom, and
   once more after Cursor has redrawn at the new zoom level: the divider is
-  dragged from where the new layout puts it to the place that keeps the box's
-  share, then the result is read back once. Without Screen Recording (or when
-  the picture has no chat box) the zoom changes the frame and font only.
+  dragged once from where the new layout puts it to the place that keeps its
+  share, then the result is read back once. Cursor clamps the divider at its
+  narrowest and widest; a target it cannot reach is left clamped instead of
+  being dragged at again, so the window and pointer do not jitter in a retry
+  loop. Without Screen Recording (or when the picture has no chat box) the zoom
+  changes the frame and font only.
 - State is written before any window moves, and again after each desktop is
   created. If any step fails — or Hammerspoon is reloaded mid-run — the next
   start puts everything back and removes the temporary desktops.
@@ -226,7 +236,9 @@ Reload Hammerspoon after changing it.
 | Path | What |
 | --- | --- |
 | `~/.hammerspoon/tile4x` | Symlink to this checkout. |
+| `~/Library/LaunchAgents/com.spencer817.tile4x.hammerspoon.plist` | Opens Hammerspoon at login. |
 | `~/Library/Application Support/tile4x/state.json` | The current tiling session. |
+| `~/Library/Application Support/tile4x/ScreenCaptureApprovals.backup.plist` | Original Screen Recording approval cache, saved by `spacectl screen-allow`. |
 | `~/Library/Logs/tile4x/tile4x.log` | Log, truncated at 200 KB. |
 
 ## Troubleshooting
@@ -237,6 +249,10 @@ Reload Hammerspoon after changing it.
 - **A run was interrupted.** Reload Hammerspoon. An unfinished run is rolled
   back and its temporary desktop removed; a finished one is left alone so the
   next long-press restores it.
+- **Screen Recording prompts keep appearing.** macOS has no permanent "Always
+  Allow" switch; grant Hammerspoon **Full Disk Access** and restart it, or run
+  `~/.hammerspoon/tile4x/spacectl screen-allow` from an app that has Full Disk
+  Access. The log reports when the permission is missing.
 - **Check the system support directly:** `~/.hammerspoon/tile4x/spacectl check`
   prints which APIs are available.
 
@@ -246,8 +262,9 @@ Reload Hammerspoon after changing it.
 ./uninstall.sh
 ```
 
-Removes the symlink and the loader block. If windows are currently tiled, hold
-the hotkey once first so they go home before the module disappears.
+Removes the symlink, the loader block and the launch-at-login agent. If windows
+are currently tiled, hold the hotkey once first so they go home before the
+module disappears.
 
 ## Limitations
 
@@ -255,6 +272,10 @@ the hotkey once first so they go home before the module disappears.
   Mission Control's Accessibility identifiers. A macOS update can break either;
   `spacectl check` and the on-load self-check report what is missing.
 - **Verified on macOS 27.2 only.** Other versions are untested.
+- **Launch at login can be switched off by macOS.** The LaunchAgent starts
+  Hammerspoon when you log in; if you disable it in System Settings > General >
+  Login Items & Extensions, the hotkey will not be available until you open
+  Hammerspoon yourself.
 - **One display.** Windows are tiled on the main screen.
 - **Desktop limit.** macOS caps how many desktops a display can hold. If it
   refuses to add one, tile4x rolls back and removes the desktops it created.

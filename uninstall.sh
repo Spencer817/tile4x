@@ -6,6 +6,8 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HS_DIR="$HOME/.hammerspoon"
 MODULE_DIR="$HS_DIR/tile4x"
+AGENT_LABEL="com.spencer817.tile4x.hammerspoon"
+AGENT_PLIST="$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
 MARK_BEGIN="# >>> tile4x (managed by install.sh)"
 MARK_END="# <<< tile4x"
 
@@ -41,6 +43,12 @@ if [[ -f "$HS_DIR/init.lua" ]] && grep -qF "$MARK_BEGIN" "$HS_DIR/init.lua"; the
     echo "removed the loader block from $HS_DIR/init.lua"
 elif [[ -f "$HS_DIR/init.lua" ]]; then
     echo "init.lua has no block installed by install.sh; remove any tile4x lines by hand"
+fi
+
+if [[ -f "$AGENT_PLIST" ]]; then
+    launchctl bootout "gui/$(id -u)/$AGENT_LABEL" 2>/dev/null || true
+    rm -f "$AGENT_PLIST"
+    echo "removed $AGENT_PLIST (launch at login)"
 fi
 
 cat <<'EOF'
